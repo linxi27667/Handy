@@ -1024,7 +1024,8 @@ impl TranscriptionManager {
         let language = outcome
             .setup
             .spoken_language(outcome.model_detected_language.as_deref());
-        let final_result = finish_text(outcome, &settings);
+        let app_data_dir = crate::portable::app_data_dir(&self.app_handle).ok();
+        let final_result = finish_text(outcome, &settings, app_data_dir.as_deref());
 
         let translation_note = if settings.translate_to_english {
             " (translated)"
@@ -1260,7 +1261,11 @@ struct RunOutcome {
 
 /// One transcription's final text: its output language resolved, then
 /// post-processed.
-fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
+fn finish_text(
+    outcome: RunOutcome,
+    settings: &AppSettings,
+    app_data_dir: Option<&std::path::Path>,
+) -> String {
     let RunOutcome {
         setup,
         text,
@@ -1269,12 +1274,13 @@ fn finish_text(outcome: RunOutcome, settings: &AppSettings) -> String {
     let output_language = setup.output_language(settings, model_detected_language);
     debug!("Output language evidence: {:?}", output_language);
     // Skip fuzzy correction if the model already got the custom words.
-    post_process_transcription_text(
+    post_process_transcription_text_with_app_data(
         text,
         settings,
         setup.custom_words_prompted(),
         &output_language,
         &setup.languages,
+        app_data_dir,
     )
 }
 
@@ -1686,12 +1692,31 @@ fn transcribe_cpp_run_plan(
     }
 }
 
+#[allow(dead_code)]
 fn post_process_transcription_text(
     raw: String,
     settings: &AppSettings,
     custom_words_already_prompted: bool,
     output_language: &OutputLanguageEvidence,
     supported_languages: &[String],
+) -> String {
+    post_process_transcription_text_with_app_data(
+        raw,
+        settings,
+        custom_words_already_prompted,
+        output_language,
+        supported_languages,
+        None,
+    )
+}
+
+fn post_process_transcription_text_with_app_data(
+    raw: String,
+    settings: &AppSettings,
+    custom_words_already_prompted: bool,
+    output_language: &OutputLanguageEvidence,
+    supported_languages: &[String],
+    app_data_dir: Option<&std::path::Path>,
 ) -> String {
     fail_open_text_transform(raw, |raw| {
         // Last-resort language evidence: confidence-gated detection from the
@@ -1739,6 +1764,7 @@ fn post_process_transcription_text(
         );
 
         let text = normalize_transcription_output(&without_fillers);
+        let text = crate::zh_pipeline::apply(&text, settings, &output_language, app_data_dir);
         // Short, wordless clips often come back as just "." or "?".
         if text.chars().any(char::is_alphanumeric) {
             text

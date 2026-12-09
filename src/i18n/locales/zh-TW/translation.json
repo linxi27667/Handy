@@ -627,6 +627,20 @@
           "traditionalTw": "繁體（臺灣）",
           "traditionalHk": "繁體（香港）"
         }
+      },
+      "zhPipeline": {
+        "itn": {
+          "title": "中文數字轉阿拉伯數字",
+          "description": "自動將口述的中文數字、日期、時間、百分比和區間表達式轉為阿拉伯數字。"
+        },
+        "spacing": {
+          "title": "中英文自動空格",
+          "description": "在中英文混排之間自動插入空格，並合併連續拼讀的字母（如 F P 32 合併為 FP32）。"
+        },
+        "rules": {
+          "title": "中文熱詞與正則糾偏",
+          "description": "啟用確定性熱詞別名與正則替換規則（自動載入應用程式資料目錄下的 zh_hotwords.txt 與 zh_rules.txt）。"
+        }
       }
     },
     "postProcessing": {

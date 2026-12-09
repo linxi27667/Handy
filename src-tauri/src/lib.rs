@@ -34,6 +34,7 @@ mod tray;
 mod tray_i18n;
 mod utils;
 pub mod webkit_renderer;
+mod zh_pipeline;
 
 pub use cli::CliArgs;
 #[cfg(debug_assertions)]
@@ -743,6 +744,10 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_vad_backend_setting,
             shortcut::change_filler_word_removal_enabled_setting,
             shortcut::change_chinese_script_setting,
+            shortcut::change_zh_itn_enabled_setting,
+            shortcut::change_zh_spacing_enabled_setting,
+            shortcut::change_zh_rules_enabled_setting,
+            shortcut::change_zh_replacement_rules_setting,
             shortcut::change_app_language_setting,
             shortcut::change_update_checks_setting,
             shortcut::change_show_whats_new_on_update_setting,

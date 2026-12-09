@@ -14,6 +14,7 @@ import { MuteWhileRecording } from "../MuteWhileRecording";
 import { ModelSettingsCard } from "./ModelSettingsCard";
 import { PreferredLanguages } from "../PreferredLanguages";
 import { ChineseScriptSetting } from "../ChineseScript";
+import { ZhPipelineSettings } from "../ZhPipelineSettings";
 import { isChinese } from "@/lib/utils/languageSuggestions";
 
 export const GeneralSettings: React.FC = () => {
@@ -35,7 +36,10 @@ export const GeneralSettings: React.FC = () => {
       <SettingsGroup title={t("settings.languages.title")}>
         <PreferredLanguages descriptionMode="tooltip" grouped={true} />
         {speaksChinese && (
-          <ChineseScriptSetting descriptionMode="tooltip" grouped={true} />
+          <>
+            <ChineseScriptSetting descriptionMode="tooltip" grouped={true} />
+            <ZhPipelineSettings descriptionMode="tooltip" grouped={true} />
+          </>
         )}
       </SettingsGroup>
       <ModelSettingsCard />

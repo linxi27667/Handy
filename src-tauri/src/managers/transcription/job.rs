@@ -7,8 +7,8 @@ use std::time::Instant;
 use transcribe_cpp::Transcript;
 
 use super::{
-    agreed_language, engine_error, post_process_transcription_text, real_time_factor, BatchContext,
-    Transcription, TranscriptionManager,
+    agreed_language, engine_error, post_process_transcription_text_with_app_data, real_time_factor,
+    BatchContext, Transcription, TranscriptionManager,
 };
 use crate::audio_toolkit::chunking::Chunker;
 use crate::engine_supervisor::EngineError;
@@ -106,16 +106,20 @@ impl TranscriptionManager {
 
         debug!("Transcribed {} chunks in the background", transcripts.len());
         let language = setup.spoken_language(agreed_language(&transcripts).as_deref());
+        // The zh_pipeline hotword/regex files live in the app data dir; read it
+        // once for the whole job instead of per paragraph.
+        let app_data_dir = crate::portable::app_data_dir(&self.app_handle).ok();
         let paragraphs: Vec<String> = transcripts
             .into_iter()
             .map(|t| {
                 let output_language = setup.output_language(&settings, t.language);
-                post_process_transcription_text(
+                post_process_transcription_text_with_app_data(
                     t.text,
                     &settings,
                     setup.custom_words_prompted(),
                     &output_language,
                     &setup.languages,
+                    app_data_dir.as_deref(),
                 )
             })
             .filter(|p| !p.trim().is_empty())

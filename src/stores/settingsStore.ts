@@ -203,6 +203,14 @@ const settingUpdaters: {
     commands.changeFillerWordRemovalEnabledSetting(value as boolean),
   chinese_script: (value) =>
     commands.changeChineseScriptSetting(value as ChineseScript),
+  zh_itn_enabled: (value) =>
+    commands.changeZhItnEnabledSetting(value as boolean),
+  zh_spacing_enabled: (value) =>
+    commands.changeZhSpacingEnabledSetting(value as boolean),
+  zh_rules_enabled: (value) =>
+    commands.changeZhRulesEnabledSetting(value as boolean),
+  zh_replacement_rules: (value) =>
+    commands.changeZhReplacementRulesSetting(value as string[]),
   show_tray_icon: (value) =>
     commands.changeShowTrayIconSetting(value as boolean),
   transcribe_accelerator: (value) =>

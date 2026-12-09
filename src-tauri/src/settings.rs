@@ -539,6 +539,14 @@ pub struct AppSettings {
     /// in `apply_settings_migrations`.
     #[serde(default)]
     pub chinese_script: ChineseScript,
+    #[serde(default = "default_zh_pipeline_enabled")]
+    pub zh_itn_enabled: bool,
+    #[serde(default = "default_zh_pipeline_enabled")]
+    pub zh_spacing_enabled: bool,
+    #[serde(default = "default_zh_pipeline_enabled")]
+    pub zh_rules_enabled: bool,
+    #[serde(default)]
+    pub zh_replacement_rules: Vec<String>,
     #[serde(default)]
     pub transcribe_accelerator: TranscribeAcceleratorSetting,
     /// Stable transcribe.cpp device selector. This is derived from the backend's
@@ -658,6 +666,10 @@ fn default_chinese_script() -> ChineseScript {
             .map(String::as_str),
     )
     .unwrap_or_default()
+}
+
+fn default_zh_pipeline_enabled() -> bool {
+    true
 }
 
 fn default_debug_mode() -> bool {
@@ -1067,6 +1079,10 @@ pub fn get_default_settings() -> AppSettings {
         filler_word_removal_enabled: default_filler_word_removal_enabled(),
         custom_filler_words: None,
         chinese_script: default_chinese_script(),
+        zh_itn_enabled: default_zh_pipeline_enabled(),
+        zh_spacing_enabled: default_zh_pipeline_enabled(),
+        zh_rules_enabled: default_zh_pipeline_enabled(),
+        zh_replacement_rules: Vec::new(),
         transcribe_accelerator: TranscribeAcceleratorSetting::default(),
         transcribe_gpu_device: default_transcribe_gpu_device(),
         extra_recording_buffer_ms: 0,

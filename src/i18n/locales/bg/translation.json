@@ -627,6 +627,20 @@
           "traditionalTw": "Традиционни (Тайван)",
           "traditionalHk": "Традиционни (Хонконг)"
         }
+      },
+      "zhPipeline": {
+        "itn": {
+          "title": "Chinese Number Normalization",
+          "description": "Convert spoken Chinese numerals, dates, times, percentages, and ranges into Arabic digits."
+        },
+        "spacing": {
+          "title": "CJK-English Auto-Spacing",
+          "description": "Insert spaces between Chinese characters and English words, and merge spelled-out letters."
+        },
+        "rules": {
+          "title": "Chinese Hotword & Regex Rules",
+          "description": "Apply deterministic alias and regex corrections (including zh_hotwords.txt and zh_rules.txt in app data)."
+        }
       }
     },
     "postProcessing": {
