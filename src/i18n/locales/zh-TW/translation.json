@@ -643,19 +643,19 @@
         }
       },
       "zhHotwords": {
-        "title": "热词与纠偏规则",
-        "description": "一键添加热词别名（规范词|误识别）或正则规则（模式 = 替换）。立即生效，无需重启。",
-        "placeholder": "规范词|误识别1|误识别2",
-        "add": "添加",
-        "remove": "删除 {{rule}}",
-        "duplicate": "“{{rule}}” 已存在",
-        "invalid": "格式不正确，请使用 规范词|别名 或 模式 = 替换",
-        "tooMany": "规则数量已达上限（500 条）",
-        "bulk": "批量导入",
-        "bulkPlaceholder": "每行一条规则，例如：\nSTM32|STM三二\n高昌机电|高仓机电\n毫安时 = mAh",
-        "bulkImport": "导入",
+        "title": "熱詞與糾偏規則",
+        "description": "一鍵新增熱詞別名（規範詞|誤識別）、正則規則（模式 = 替換）或拼音熱詞（~正確詞，只寫正確詞即可自動糾近音）。立即生效，無需重啟。",
+        "placeholder": "規範詞|誤識別1|誤識別2 或 ~正確詞",
+        "add": "新增",
+        "remove": "刪除 {{rule}}",
+        "duplicate": "「{{rule}}」已存在",
+        "invalid": "格式不正確：別名用 規範詞|別名，正則用 模式 = 替換，拼音熱詞用 ~詞（4 字以上純中文）",
+        "tooMany": "規則數量已達上限（500 條）",
+        "bulk": "批次匯入",
+        "bulkPlaceholder": "每行一條規則，例如：\nSTM32|STM三二\n~高昌机电\n毫安时 = mAh",
+        "bulkImport": "匯入",
         "bulkCancel": "取消",
-        "imported": "已导入 {{added}} 条，跳过 {{skipped}} 条重复项"
+        "imported": "已匯入 {{added}} 條，跳過 {{skipped}} 條重複項"
       }
     },
     "postProcessing": {

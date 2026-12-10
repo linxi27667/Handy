@@ -72,6 +72,9 @@ rustfft = "6.4.0"
 strsim = "0.11.0"
 natural = "0.5.0"
 regex = "1"
+# Phonetic hotword matching: finds misrecognitions by pinyin, so a hotword
+# entry only needs the correct word.
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 # Text-based language ID (filler-word removal fallback); isolang bridges the
 # ISO 639-1 codes in model metadata to whatlang's 639-3 codes.
 whatlang = "0.16"

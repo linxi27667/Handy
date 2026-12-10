@@ -1,8 +1,9 @@
 //! Deterministic alias-dictionary and regex replacement rules for Chinese output.
 //!
-//! Supports two line formats (ignoring blank lines and `#` comments):
+//! Supports three line formats (ignoring blank lines and `#` comments):
 //! - Alias line: `canonical|alias1|alias2`
 //! - Regex line: `pattern = replacement` (split on ` = `)
+//! - Phonetic line: `~canonical` — see [`crate::zh_pipeline::phonetic`]
 
 use log::warn;
 use once_cell::sync::Lazy;
@@ -26,6 +27,7 @@ const BUILTIN_DEFAULT_RULES: &[&str] = &[
 pub struct CompiledRules {
     aliases: Vec<(String, String)>,
     regexes: Vec<(Regex, String)>,
+    phonetic: Vec<crate::zh_pipeline::phonetic::PhoneticEntry>,
 }
 
 impl CompiledRules {
@@ -36,6 +38,7 @@ impl CompiledRules {
     {
         let mut aliases: Vec<(String, String)> = Vec::new();
         let mut regexes: Vec<(Regex, String)> = Vec::new();
+        let mut phonetic_lines: Vec<String> = Vec::new();
 
         for raw_line in lines {
             let line = raw_line.as_ref().trim();
@@ -43,7 +46,9 @@ impl CompiledRules {
                 continue;
             }
 
-            if let Some((pattern, replacement)) = split_regex_rule(line) {
+            if line.starts_with('~') {
+                phonetic_lines.push(line.to_string());
+            } else if let Some((pattern, replacement)) = split_regex_rule(line) {
                 if pattern.is_empty() {
                     continue;
                 }
@@ -76,11 +81,17 @@ impl CompiledRules {
                 .then_with(|| b.0.len().cmp(&a.0.len()))
         });
 
-        Self { aliases, regexes }
+        Self {
+            aliases,
+            regexes,
+            phonetic: crate::zh_pipeline::phonetic::compile(phonetic_lines),
+        }
     }
 
     pub fn apply(&self, text: &str) -> String {
-        if text.is_empty() || (self.aliases.is_empty() && self.regexes.is_empty()) {
+        if text.is_empty()
+            || (self.aliases.is_empty() && self.regexes.is_empty() && self.phonetic.is_empty())
+        {
             return text.to_string();
         }
 
@@ -90,6 +101,11 @@ impl CompiledRules {
                 out = out.replace(alias.as_str(), target.as_str());
             }
         }
+        // Phonetic before regex: a regex rule may still want to rewrite the
+        // canonical word the phonetic pass produced.
+        if !self.phonetic.is_empty() {
+            out = crate::zh_pipeline::phonetic::apply(&self.phonetic, &out);
+        }
         for (re, replacement) in &self.regexes {
             out = re.replace_all(&out, replacement.as_str()).into_owned();
         }
@@ -97,9 +113,22 @@ impl CompiledRules {
     }
 }
 
+/// Splits a regex rule into its pattern and replacement.
+///
+/// A deletion rule may end at the `=` with nothing after it (`\/sil =`), so a
+/// trailing `=` counts even though there is no space to split on. Without this
+/// such a line has neither ` = ` nor `|`, and is silently dropped.
 fn split_regex_rule(line: &str) -> Option<(&str, &str)> {
-    let (lhs, rhs) = line.split_once(" = ")?;
-    Some((lhs.trim(), rhs.trim()))
+    if let Some((lhs, rhs)) = line.split_once(" = ") {
+        return Some((lhs.trim(), rhs.trim()));
+    }
+    if let Some(lhs) = line.strip_suffix('=') {
+        let lhs = lhs.trim_end();
+        if !lhs.is_empty() {
+            return Some((lhs, ""));
+        }
+    }
+    None
 }
 
 /// Converts Python-style `\1`..`\9` group references to Rust `regex` `${1}`..`${9}`
@@ -256,6 +285,24 @@ mod tests {
             builtin_default_rules().apply("请问为什么问号"),
             "请问为什么？"
         );
+    }
+
+    #[test]
+    fn deletion_rules_may_end_at_the_equals_sign() {
+        // A rule with nothing after `=` used to have neither " = " nor "|", so
+        // the whole line was silently dropped and the marker never removed.
+        let rules = CompiledRules::compile([r"\\?/sil =", r"\[breath\] ="]);
+        assert_eq!(rules.apply("你好/sil世界"), "你好世界");
+        assert_eq!(rules.apply(r"你好\/sil世界"), "你好世界");
+        assert_eq!(rules.apply("你好[breath]世界"), "你好世界");
+    }
+
+    #[test]
+    fn phonetic_lines_rewrite_near_homophones() {
+        let rules = CompiledRules::compile(["~高昌机电"]);
+        assert_eq!(rules.apply("高仓机电今天开会"), "高昌机电今天开会");
+        // The canonical word itself is left alone.
+        assert_eq!(rules.apply("高昌机电今天开会"), "高昌机电今天开会");
     }
 
     #[test]

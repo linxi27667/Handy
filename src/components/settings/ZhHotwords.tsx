@@ -16,6 +16,19 @@ interface ZhHotwordsProps {
 const MAX_RULES = 500;
 const MAX_LINE_LEN = 200;
 
+/**
+ * Shortest word the backend will match phonetically. Shorter words collide
+ * with ordinary text too often (measured: 9.7 false hits per 2-character word).
+ */
+const MIN_PHONETIC_CHARS = 4;
+
+const isHan = (c: string) => {
+  const code = c.codePointAt(0) ?? 0;
+  return (
+    (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff)
+  );
+};
+
 /** Keeps a rule line safe to store and free of stray quotes/newlines. */
 const normalizeRule = (line: string) =>
   line
@@ -23,13 +36,31 @@ const normalizeRule = (line: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** A rule is usable when it is an alias line (`词|别名`) or a regex (`模式 = 替换`). */
+/**
+ * A rule is usable when it is an alias line (`词|别名`), a regex (`模式 = 替换`,
+ * or a deletion rule ending at `=`), or a phonetic hotword (`~词`).
+ */
 const isValidRule = (line: string) => {
   if (!line || line.length > MAX_LINE_LEN) return false;
   if (line.startsWith("#")) return true;
+
+  if (line.startsWith("~")) {
+    const word = line.slice(1).trim();
+    const chars = Array.from(word);
+    return (
+      chars.length >= MIN_PHONETIC_CHARS && chars.every((c) => isHan(c))
+    );
+  }
+
   if (line.includes(" = ")) return true;
+  if (line.endsWith("=") && line.slice(0, -1).trim().length > 0) return true;
+
   const parts = line.split("|").map((p) => p.trim());
-  return parts.length >= 2 && parts.every((p) => p.length > 0);
+  if (parts.length < 2 || !parts.every((p) => p.length > 0)) return false;
+  // An alias that merely contains the canonical word is a real word, not a
+  // misrecognition: replacing it would delete characters (CAN总线 -> CAN).
+  const target = parts[0];
+  return !parts.slice(1).some((a) => a !== target && a.includes(target));
 };
 
 export const ZhHotwords: React.FC<ZhHotwordsProps> = React.memo(

@@ -4,6 +4,7 @@
 //! 3. CJK–ASCII spacing & spelled-letter merging (`adjust_space`)
 
 pub mod itn;
+pub mod phonetic;
 pub mod rules;
 pub mod spacing;
 
