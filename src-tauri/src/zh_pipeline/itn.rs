@@ -272,6 +272,60 @@ fn overlaps_idiom(ranges: &[(usize, usize)], start: usize, end: usize) -> bool {
     ranges.iter().any(|&(is, ie)| start < ie && end > is)
 }
 
+/// Long pure-digit runs are serial numbers read one digit at a time (model
+/// numbers, part numbers, long digit strings). Without this, a tail such as
+/// `八九十` inside a longer run is misread as the range `80~90`.
+const SERIAL_MIN_LEN: usize = 4;
+
+fn is_serial_digit(c: char) -> bool {
+    matches!(
+        c,
+        '零' | '幺' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九'
+    )
+}
+
+fn serial_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut count = 0usize;
+
+    for (idx, c) in text.char_indices() {
+        if is_serial_digit(c) {
+            if start.is_none() {
+                start = Some(idx);
+            }
+            count += 1;
+        } else {
+            if let Some(s) = start {
+                if count >= SERIAL_MIN_LEN {
+                    ranges.push((s, idx));
+                }
+            }
+            start = None;
+            count = 0;
+        }
+    }
+    if let Some(s) = start {
+        if count >= SERIAL_MIN_LEN {
+            ranges.push((s, text.len()));
+        }
+    }
+
+    ranges
+}
+
+fn serial_to_ascii(text: &str) -> String {
+    text.chars().filter_map(digit_char_to_ascii).collect()
+}
+
+/// True when the span starts right after `第` and nothing follows it, so it is a
+/// standalone ordinal (`第二`) rather than an ordinal with a quantifier
+/// (`第二版`, `第三章`).
+fn is_standalone_ordinal(input: &str, start: usize, end: usize) -> bool {
+    let preceded_by_di = input[..start].ends_with('第');
+    preceded_by_di && end >= input.len()
+}
+
 fn strip_unit(original: &str) -> (&str, String) {
     let mut stripped = original;
     let mut unit = String::new();
@@ -571,6 +625,40 @@ fn try_convert_ratio(original: &str) -> Option<String> {
     Some(format!("{left}:{right}"))
 }
 
+/// Converts one numeric segment without units (`三`, `五千`, `一二三`).
+fn convert_num_segment(seg: &str) -> Option<String> {
+    if seg.is_empty() {
+        return Some(String::new());
+    }
+    if RE_PURE_NUM.is_match(seg) {
+        return convert_pure_num(seg, true);
+    }
+    convert_value_num(seg)
+}
+
+/// `亿` is not supported by `parse_int_part`, so a span containing it used to
+/// fall through and leave the left side unconverted (`三亿五千万`). Split on `亿`
+/// and keep the Chinese unit, matching how `十万` / `两亿` already read.
+fn try_convert_yi_segments(raw: &str) -> Option<String> {
+    if !raw.contains('亿') || raw.contains('点') || raw.contains('比') || raw.contains('几') {
+        return None;
+    }
+
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(idx) = rest.find('亿') {
+        let left = &rest[..idx];
+        if left.is_empty() {
+            return None;
+        }
+        out.push_str(&convert_num_segment(left)?);
+        out.push('亿');
+        rest = &rest[idx + '亿'.len_utf8()..];
+    }
+    out.push_str(&convert_num_segment(rest)?);
+    Some(out)
+}
+
 fn convert_candidate(raw: &str) -> Option<String> {
     if raw.is_empty() || raw.contains('几') || raw.starts_with('点') {
         return None;
@@ -598,7 +686,8 @@ fn convert_candidate(raw: &str) -> Option<String> {
         return None;
     }
 
-    let converted = try_convert_range(body)
+    let converted = try_convert_yi_segments(body)
+        .or_else(|| try_convert_range(body))
         .or_else(|| try_convert_time(body))
         .or_else(|| try_convert_percent(body))
         .or_else(|| try_convert_fraction(body))
@@ -623,6 +712,20 @@ fn convert_candidate(raw: &str) -> Option<String> {
                 )
             {
                 return Some(format!("2{unit}"));
+            }
+            // "一万" / "一亿" keep the Chinese large unit (1万 / 1亿), with or
+            // without a trailing quantifier ("一万块" -> 1万块). A bare "一"
+            // stays Chinese. Longer values still expand ("一万两千三百" -> 12300).
+            //
+            // strip_unit treats 万/亿 as a unit, so a bare "一万" arrives here
+            // as stripped="一" + unit="万", while "一万块" arrives as
+            // stripped="一万" + unit="块". Handle both shapes.
+            if matches!(stripped, "一万" | "一亿") {
+                let large = stripped.chars().last()?;
+                return Some(format!("1{large}{unit}"));
+            }
+            if stripped == "一" && matches!(unit.as_str(), "万" | "亿") {
+                return Some(format!("1{unit}"));
             }
             if RE_VALUE_NUM.is_match(stripped) && stripped != "一" {
                 convert_value_num(body)
@@ -649,6 +752,7 @@ pub fn chinese_to_num(input: &str) -> String {
     }
 
     let idioms = idiom_ranges(input);
+    let serials = serial_ranges(input);
     let mut out = String::with_capacity(input.len());
     let mut pos = 0;
 
@@ -656,6 +760,18 @@ pub fn chinese_to_num(input: &str) -> String {
         let ch = input[pos..].chars().next().unwrap();
         if !can_start_candidate(ch) {
             out.push(ch);
+            pos += ch.len_utf8();
+            continue;
+        }
+
+        // Long pure-digit runs are serial numbers: convert them one digit at a
+        // time so a tail like `八九十` is never read as the range `80~90`.
+        if let Some(&(s, e)) = serials.iter().find(|&&(s, _)| s == pos) {
+            out.push_str(&serial_to_ascii(&input[s..e]));
+            pos = e;
+            continue;
+        }
+        if serials.iter().any(|&(s, e)| pos > s && pos < e) {
             pos += ch.len_utf8();
             continue;
         }
@@ -679,6 +795,13 @@ pub fn chinese_to_num(input: &str) -> String {
 
         let cand_with_unit = &input[pos..with_unit_end];
         if cand_with_unit.contains('几') {
+            out.push_str(cand_with_unit);
+            pos = with_unit_end;
+            continue;
+        }
+        // A standalone ordinal (`第二`) keeps its Chinese numeral; an ordinal
+        // with a quantifier (`第二版`, `第三章`) still converts.
+        if is_standalone_ordinal(input, pos, with_unit_end) {
             out.push_str(cand_with_unit);
             pos = with_unit_end;
             continue;
@@ -801,6 +924,41 @@ fn scan_trailing_unit_end(input: &str, start: usize, core_end: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converts_long_serial_runs_digit_by_digit() {
+        // A long pure-digit run is a serial/model number, never a range.
+        assert_eq!(chinese_to_num("一二三四五六七八九十"), "12345678910");
+        assert_eq!(chinese_to_num("一二三四五六七八九"), "123456789");
+        assert_eq!(chinese_to_num("一三八零零一三八零零零"), "13800138000");
+        assert_eq!(chinese_to_num("二零二六"), "2026");
+        assert_eq!(chinese_to_num("幺二三"), "123");
+        // Short runs keep their existing meaning.
+        assert_eq!(chinese_to_num("三五百人"), "300~500人");
+        assert_eq!(chinese_to_num("十五六"), "15~16");
+        assert_eq!(chinese_to_num("三四个"), "3~4个");
+    }
+
+    #[test]
+    fn converts_yi_segments_and_bare_large_units() {
+        assert_eq!(chinese_to_num("三亿五千万"), "3亿5000万");
+        assert_eq!(chinese_to_num("一万"), "1万");
+        assert_eq!(chinese_to_num("一万块"), "1万块");
+        assert_eq!(chinese_to_num("十万"), "10万");
+        assert_eq!(chinese_to_num("两亿"), "2亿");
+        // Longer values still expand in full.
+        assert_eq!(chinese_to_num("一万两千三百"), "12300");
+    }
+
+    #[test]
+    fn keeps_standalone_ordinals_but_converts_quantified_ones() {
+        assert_eq!(chinese_to_num("第一"), "第一");
+        assert_eq!(chinese_to_num("第二"), "第二");
+        assert_eq!(chinese_to_num("第三"), "第三");
+        assert_eq!(chinese_to_num("第十二"), "第十二");
+        assert_eq!(chinese_to_num("第二版"), "第2版");
+        assert_eq!(chinese_to_num("第三章"), "第3章");
+    }
 
     #[test]
     fn converts_basic_and_compound_integers() {

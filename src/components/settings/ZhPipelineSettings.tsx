@@ -2,6 +2,7 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 import { useSettings } from "../../hooks/useSettings";
+import { ZhHotwords } from "./ZhHotwords";
 
 interface ZhPipelineSettingsProps {
   descriptionMode?: "inline" | "tooltip";
@@ -52,6 +53,9 @@ export const ZhPipelineSettings: React.FC<ZhPipelineSettingsProps> =
           descriptionMode={descriptionMode}
           grouped={grouped}
         />
+        {rulesEnabled && (
+          <ZhHotwords descriptionMode={descriptionMode} grouped={grouped} />
+        )}
       </>
     );
   });

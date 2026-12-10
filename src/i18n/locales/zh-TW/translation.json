@@ -641,6 +641,21 @@
           "title": "中文熱詞與正則糾偏",
           "description": "啟用確定性熱詞別名與正則替換規則（自動載入應用程式資料目錄下的 zh_hotwords.txt 與 zh_rules.txt）。"
         }
+      },
+      "zhHotwords": {
+        "title": "热词与纠偏规则",
+        "description": "一键添加热词别名（规范词|误识别）或正则规则（模式 = 替换）。立即生效，无需重启。",
+        "placeholder": "规范词|误识别1|误识别2",
+        "add": "添加",
+        "remove": "删除 {{rule}}",
+        "duplicate": "“{{rule}}” 已存在",
+        "invalid": "格式不正确，请使用 规范词|别名 或 模式 = 替换",
+        "tooMany": "规则数量已达上限（500 条）",
+        "bulk": "批量导入",
+        "bulkPlaceholder": "每行一条规则，例如：\nSTM32|STM三二\n高昌机电|高仓机电\n毫安时 = mAh",
+        "bulkImport": "导入",
+        "bulkCancel": "取消",
+        "imported": "已导入 {{added}} 条，跳过 {{skipped}} 条重复项"
       }
     },
     "postProcessing": {
