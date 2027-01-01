@@ -4,8 +4,10 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 static ASCII_RUN_PATTERN: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)[ ]*(?:[a-z0-9+#][a-z0-9 \t'.,!+#/_:@%&?\-]*[a-z0-9+#%]|[a-z0-9])[ ]*")
-        .unwrap()
+    Regex::new(
+        r"(?i)[ ]*(?:(?:--|\.|@)[a-z][a-z0-9 \t'.,!+#/_:@%&?\-]*[a-z0-9+#%]|(?:--|\.|@)[a-z]|[a-z0-9+#][a-z0-9 \t'.,!+#/_:@%&?\-]*[a-z0-9+#%]|[a-z0-9])[ ]*",
+    )
+    .unwrap()
 });
 
 fn is_han(c: char) -> bool {
@@ -124,5 +126,41 @@ mod tests {
         assert_eq!(adjust_space("数字123也会测试"), "数字123也会测试");
         assert_eq!(adjust_space("100%的安全"), "100%的安全");
         assert_eq!(adjust_space("I have a phone"), "I have a phone");
+    }
+
+    #[test]
+    fn handles_mixed_tech_terms_flags_dotfiles_and_scoped_packages() {
+        assert_eq!(
+            adjust_space("用ESP32-S3和STM32F407调试USB-C与Wi-Fi6接口"),
+            "用 ESP32-S3 和 STM32F407 调试 USB-C 与 Wi-Fi6 接口"
+        );
+        assert_eq!(
+            adjust_space("查看.gitignore文件和.env配置"),
+            "查看 .gitignore 文件和 .env 配置"
+        );
+        assert_eq!(
+            adjust_space("执行cargo build --release编译Tauri应用"),
+            "执行 cargo build --release 编译 Tauri 应用"
+        );
+        assert_eq!(
+            adjust_space("添加--release参数后发布v1.3.2版本"),
+            "添加 --release 参数后发布 v1.3.2 版本"
+        );
+        assert_eq!(
+            adjust_space("安装@tauri-apps/api依赖并启用HTTP/2与gRPC"),
+            "安装 @tauri-apps/api 依赖并启用 HTTP/2 与 gRPC"
+        );
+        assert_eq!(
+            adjust_space("配置 I 2 C 总线与 U A R T 串口和 R T O S 任务"),
+            "配置 I2C 总线与 UART 串口和 RTOS 任务"
+        );
+        assert_eq!(
+            adjust_space("访问https://example.com/docs?lang=zh查看文档"),
+            "访问 https://example.com/docs?lang=zh 查看文档"
+        );
+        assert_eq!(
+            adjust_space("Wait. Next sentence stays intact."),
+            "Wait. Next sentence stays intact."
+        );
     }
 }

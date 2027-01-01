@@ -15,13 +15,174 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 const BUILTIN_DEFAULT_RULES: &[&str] = &[
-    "毫安时 = mAh",
+    // Compound units first so shorter units never shadow longer ones.
+    "吉赫兹 = GHz",
+    "兆赫兹 = MHz",
+    "千赫兹 = kHz",
     "赫兹 = Hz",
+    "千瓦时 = kWh",
+    "毫安时 = mAh",
+    "千伏 = kV",
+    "毫伏 = mV",
     "伏特 = V",
+    "毫安 = mA",
+    "微安 = uA",
+    // Digit-gated engineering units (zero false positives in ordinary prose).
+    r"(\d+(?:\.\d+)?)毫秒 = \1ms",
+    r"(\d+(?:\.\d+)?)微秒 = \1us",
+    r"(\d+(?:\.\d+)?)纳秒 = \1ns",
+    r"(\d+(?:\.\d+)?)千瓦 = \1kW",
+    r"(\d+(?:\.\d+)?)毫瓦 = \1mW",
+    r"(\d+(?:\.\d+)?)千欧 = \1kΩ",
+    r"(\d+(?:\.\d+)?)兆欧 = \1MΩ",
+    r"(\d+(?:\.\d+)?)微法 = \1uF",
+    r"(\d+(?:\.\d+)?)纳法 = \1nF",
+    r"(\d+(?:\.\d+)?)皮法 = \1pF",
+    // Spoken punctuation at utterance boundaries.
     "(^逗号[，。]?|[，。]?逗号$) = ，",
     "(^句号[，。]?|[，。]?句号$) = 。",
-    "(^问号[，。]?|[，。]?问号$) = ？",
+    "(^问号[，。？]?|[，。？]?问号$) = ？",
+    "(^感叹号[，。！]?|[，。！]?感叹号$) = ！",
+    "(^冒号[，。：]?|[，。：]?冒号$) = ：",
+    "(^分号[，。；]?|[，。；]?分号$) = ；",
+    // Collapse accidental punctuation clashes/duplicates left by ASR or spoken punctuation.
+    "，([。！？]) = \\1",
+    "，，+ = ，",
+    "。。+ = 。",
 ];
+
+/// Maximum characters accepted for a single custom rule line during validation.
+pub const MAX_RULE_LINE_CHARS: usize = 200;
+
+/// Classification of a single valid custom rule line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuleKind {
+    Empty,
+    Comment,
+    Alias,
+    Regex,
+    Phonetic,
+}
+
+/// Structured validation error for a single rule line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleValidationError {
+    pub line_number: usize,
+    pub raw: String,
+    pub reason: String,
+}
+
+/// Aggregate result of validating a custom hotword / rule file or list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleValidationReport {
+    pub alias_count: usize,
+    pub regex_count: usize,
+    pub phonetic_count: usize,
+    pub duplicate_count: usize,
+    pub errors: Vec<RuleValidationError>,
+}
+
+impl RuleValidationReport {
+    pub fn is_valid(&self) -> bool {
+        self.errors.is_empty()
+    }
+
+    pub fn valid_rule_count(&self) -> usize {
+        self.alias_count + self.regex_count + self.phonetic_count
+    }
+}
+
+/// Validates a single rule line using the same safety invariants as the CLI
+/// import script (`scripts/handy_hotwords.py`) and Settings UI.
+pub fn validate_rule_line(raw_line: &str) -> Result<RuleKind, String> {
+    let line = raw_line.trim_start_matches('\u{feff}').trim();
+    if line.is_empty() {
+        return Ok(RuleKind::Empty);
+    }
+    if line.starts_with('#') {
+        return Ok(RuleKind::Comment);
+    }
+    if line.chars().count() > MAX_RULE_LINE_CHARS {
+        return Err(format!("line exceeds {MAX_RULE_LINE_CHARS} characters"));
+    }
+    if let Some(word) = line.strip_prefix('~') {
+        let word = word.trim();
+        if word.is_empty() {
+            return Err("phonetic hotword needs a canonical word after '~'".to_string());
+        }
+        if crate::zh_pipeline::phonetic::PhoneticEntry::parse(word).is_none() {
+            return Err(format!(
+                "phonetic hotword '{word}' must be all Han and at least {} characters",
+                crate::zh_pipeline::phonetic::MIN_PHONETIC_CHARS
+            ));
+        }
+        return Ok(RuleKind::Phonetic);
+    }
+    if let Some((pattern, _replacement)) = split_regex_rule(line) {
+        if pattern.is_empty() {
+            return Err("regex rule has an empty pattern".to_string());
+        }
+        Regex::new(pattern).map_err(|err| format!("invalid regex '{pattern}': {err}"))?;
+        return Ok(RuleKind::Regex);
+    }
+    if line.contains('|') {
+        let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+        if parts.len() < 2 || parts.iter().any(|p| p.is_empty()) {
+            return Err("alias rule needs non-empty 'canonical|alias' segments".to_string());
+        }
+        let target = parts[0];
+        let aliases = &parts[1..];
+        if aliases.contains(&target) {
+            return Err(format!("alias equals canonical term '{target}'"));
+        }
+        if let Some(risky) = aliases.iter().find(|a| a.contains(target) && **a != target) {
+            return Err(format!(
+                "alias '{risky}' contains canonical '{target}' and would delete text"
+            ));
+        }
+        return Ok(RuleKind::Alias);
+    }
+    Err("rule must use 'canonical|alias', 'pattern = replacement', or '~canonical'".to_string())
+}
+
+/// Validates a sequence of rule lines (e.g. from `zh_hotwords.txt` or `zh_rules.txt`).
+pub fn validate_rules<I, S>(lines: I) -> RuleValidationReport
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut report = RuleValidationReport::default();
+    let mut seen = std::collections::HashSet::new();
+
+    for (idx, raw) in lines.into_iter().enumerate() {
+        let line_str = raw.as_ref();
+        let cleaned = line_str.trim_start_matches('\u{feff}').trim();
+        match validate_rule_line(line_str) {
+            Ok(RuleKind::Empty | RuleKind::Comment) => {}
+            Ok(kind) => {
+                if !seen.insert(cleaned.to_string()) {
+                    report.duplicate_count += 1;
+                    continue;
+                }
+                match kind {
+                    RuleKind::Alias => report.alias_count += 1,
+                    RuleKind::Regex => report.regex_count += 1,
+                    RuleKind::Phonetic => report.phonetic_count += 1,
+                    RuleKind::Empty | RuleKind::Comment => {}
+                }
+            }
+            Err(reason) => {
+                report.errors.push(RuleValidationError {
+                    line_number: idx + 1,
+                    raw: cleaned.to_string(),
+                    reason,
+                });
+            }
+        }
+    }
+
+    report
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct CompiledRules {
@@ -41,7 +202,7 @@ impl CompiledRules {
         let mut phonetic_lines: Vec<String> = Vec::new();
 
         for raw_line in lines {
-            let line = raw_line.as_ref().trim();
+            let line = raw_line.as_ref().trim_start_matches('\u{feff}').trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -209,7 +370,7 @@ fn load_cached_file(path: &Path) -> Option<CompiledRules> {
             return None;
         }
     };
-    let rules = CompiledRules::compile(content.lines());
+    let rules = CompiledRules::compile(content.trim_start_matches('\u{feff}').lines());
 
     if let Ok(mut cache) = FILE_CACHE.lock() {
         cache.insert(
@@ -317,5 +478,76 @@ mod tests {
 
         let res = apply_all("纸库里用A角写k3cloud", &[], Some(dir.path()));
         assert_eq!(res, "知识库里用AI写K3Cloud");
+    }
+
+    #[test]
+    fn handles_utf8_bom_in_external_rule_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("zh_hotwords.txt"),
+            "\u{feff}~微控制器\nSTM32|STM三二\n",
+        )
+        .unwrap();
+
+        let res = apply_all("这块为控制器用的STM三二", &[], Some(dir.path()));
+        assert_eq!(res, "这块微控制器用的STM32");
+    }
+
+    #[test]
+    fn builtin_defaults_cover_engineering_units_and_punctuation_edges() {
+        assert_eq!(
+            builtin_default_rules().apply(
+                "主频168兆赫兹，采样100千赫兹，延迟20毫秒，脉宽500微秒，电阻4.7千欧，电容100纳法，电流500毫安，电压3.3伏特"
+            ),
+            "主频168MHz，采样100kHz，延迟20ms，脉宽500us，电阻4.7kΩ，电容100nF，电流500mA，电压3.3V"
+        );
+        // Digit-gated units must not alter ordinary prose without a leading number.
+        assert_eq!(
+            builtin_default_rules().apply("等几毫秒再试，微法不要误改"),
+            "等几毫秒再试，微法不要误改"
+        );
+        // Spoken punctuation and duplicate/clash cleanup.
+        assert_eq!(builtin_default_rules().apply("太棒了感叹号"), "太棒了！");
+        assert_eq!(builtin_default_rules().apply("配置如下冒号"), "配置如下：");
+        assert_eq!(builtin_default_rules().apply("你好，句号"), "你好。");
+        assert_eq!(
+            builtin_default_rules().apply("测试，，完成。。"),
+            "测试，完成。"
+        );
+        // Ellipsis must remain intact.
+        assert_eq!(
+            builtin_default_rules().apply("等等……好的..."),
+            "等等……好的..."
+        );
+    }
+
+    #[test]
+    fn validate_rules_catches_risky_aliases_bad_regex_and_short_phonetics() {
+        let report = validate_rules([
+            "\u{feff}# header comment",
+            "STM32|STM三二|思替M三二",
+            "STM32|STM三二|思替M三二",
+            "~微控制器",
+            r"(?i)\bwebsocket\b = WebSocket",
+            r"\[breath\] =",
+            "CAN|CAN总线",
+            "~短词",
+            "([broken = x",
+            "no separator here",
+        ]);
+        assert!(!report.is_valid());
+        assert_eq!(report.alias_count, 1);
+        assert_eq!(report.phonetic_count, 1);
+        assert_eq!(report.regex_count, 2);
+        assert_eq!(report.duplicate_count, 1);
+        assert_eq!(report.valid_rule_count(), 4);
+        assert_eq!(report.errors.len(), 4);
+        assert_eq!(report.errors[0].line_number, 7);
+        assert!(report.errors[0].reason.contains("would delete text"));
+        assert_eq!(report.errors[1].line_number, 8);
+        assert!(report.errors[1].reason.contains("at least 4"));
+        assert_eq!(report.errors[2].line_number, 9);
+        assert!(report.errors[2].reason.contains("invalid regex"));
+        assert_eq!(report.errors[3].line_number, 10);
     }
 }

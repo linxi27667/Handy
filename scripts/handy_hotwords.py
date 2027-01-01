@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Handy 中文热词一键导入工具
+Handy 中文热词导入与校验工具
 
 用法：
-  python handy_hotwords.py add  "STM32|STM三二|思替M三二"
-  python handy_hotwords.py add  "毫安时 = mAh"
-  python handy_hotwords.py import  词表.txt
-  python handy_hotwords.py import -            # 从 stdin 读
-  python handy_hotwords.py list
-  python handy_hotwords.py check  "高仓机电今天用STM三二"
-  python handy_hotwords.py path
+  python handy_hotwords.py [--file PATH] add      "STM32|STM三二|思替M三二"
+  python handy_hotwords.py [--file PATH] add      "毫安时 = mAh"
+  python handy_hotwords.py [--file PATH] import   词表.txt
+  python handy_hotwords.py [--file PATH] import   -            # 从 stdin 读
+  python handy_hotwords.py [--file PATH] validate [词表.txt|-] [--json]
+  python handy_hotwords.py [--file PATH] list
+  python handy_hotwords.py [--file PATH] check    "这块为控制器用STM三二"
+  python handy_hotwords.py [--file PATH] path
 
-写入 %APPDATA%\\com.pais.handy\\zh_hotwords.txt，Handy 按修改时间热加载，
-无需重启。规则先做语法与误伤校验，重复项自动跳过。
+默认写入 %APPDATA%\\com.pais.handy\\zh_hotwords.txt（亦可通过 --file 或
+HANDY_HOTWORDS_FILE 指定自定义文件路径），Handy 按修改时间热加载，无需重启。
+规则先做语法、长度、拼音热词与防删字误伤校验，重复项自动跳过。
 """
+import json
 import os
 import re
 import sys
 
-sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "com.pais.handy")
-HOTWORDS = os.path.join(APP_DIR, "zh_hotwords.txt")
+DEFAULT_HOTWORDS = os.path.join(APP_DIR, "zh_hotwords.txt")
+HOTWORDS = os.environ.get("HANDY_HOTWORDS_FILE") or DEFAULT_HOTWORDS
 MAX_RULES = 2000
 MAX_LINE = 200
 
@@ -49,6 +54,7 @@ MIN_PHONETIC_CHARS = 4
 
 
 def normalize(line):
+    line = line.lstrip("\ufeff")
     line = line.replace('"', "").replace("'", "").replace("<", "").replace(">", "")
     return re.sub(r"\s+", " ", line).strip()
 
@@ -111,16 +117,17 @@ def classify(line):
     return "invalid", "needs |, ' = ' or ~"
 
 
-def read_lines():
-    if not os.path.isfile(HOTWORDS):
+def read_lines(target_path=None):
+    path = target_path or HOTWORDS
+    if not os.path.isfile(path):
         return []
-    with open(HOTWORDS, encoding="utf-8") as f:
-        return [l.rstrip("\n") for l in f]
+    with open(path, encoding="utf-8-sig") as f:
+        return [l.rstrip("\r\n") for l in f]
 
 
-def existing_keys():
+def existing_keys(target_path=None):
     keys = set()
-    for l in read_lines():
+    for l in read_lines(target_path):
         n = normalize(l)
         kind, _ = classify(n)
         if kind in ("alias", "regex", "phonetic"):
@@ -128,9 +135,52 @@ def existing_keys():
     return keys
 
 
-def append_rules(new_lines):
-    os.makedirs(APP_DIR, exist_ok=True)
-    keys = existing_keys()
+def validate_lines(lines):
+    """Validates rule lines without mutating any file and returns a summary dict."""
+    counts = {"alias": 0, "regex": 0, "phonetic": 0}
+    seen = set()
+    duplicates = []
+    errors = []
+
+    for idx, raw in enumerate(lines, start=1):
+        n = normalize(raw)
+        kind, detail = classify(n)
+        if kind in ("empty", "comment"):
+            continue
+        if kind == "invalid":
+            errors.append({"line": idx, "raw": raw.strip(), "reason": detail})
+            continue
+        if n in seen:
+            duplicates.append({"line": idx, "rule": n})
+            continue
+        seen.add(n)
+        counts[kind] += 1
+
+    valid_total = sum(counts.values())
+    if valid_total > MAX_RULES:
+        errors.append(
+            {
+                "line": 0,
+                "raw": "",
+                "reason": f"rule count {valid_total} exceeds limit {MAX_RULES}",
+            }
+        )
+
+    return {
+        "ok": len(errors) == 0,
+        "valid_total": valid_total,
+        "counts": counts,
+        "duplicates": duplicates,
+        "errors": errors,
+    }
+
+
+def append_rules(new_lines, target_path=None):
+    path = target_path or HOTWORDS
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    keys = existing_keys(path)
     added, skipped, invalid = [], [], []
 
     for raw in new_lines:
@@ -147,14 +197,14 @@ def append_rules(new_lines):
         keys.add(n)
         added.append(n)
 
-    total = len([k for k in keys])
+    total = len(keys)
     if total > MAX_RULES:
         print(f"! 规则总数将超过 {MAX_RULES}，已中止写入")
         return 1
 
     if added:
-        exists = os.path.isfile(HOTWORDS)
-        with open(HOTWORDS, "a", encoding="utf-8") as f:
+        exists = os.path.isfile(path)
+        with open(path, "a", encoding="utf-8") as f:
             if not exists:
                 f.write(HEADER)
             f.write("\n# ---- 导入 %d 条 ----\n" % len(added))
@@ -168,7 +218,7 @@ def append_rules(new_lines):
     for raw, why in invalid:
         print(f"! 无效 {raw!r} ({why})")
     print(f"\n新增 {len(added)} 条，跳过 {len(skipped)} 条，无效 {len(invalid)} 条")
-    print(f"文件：{HOTWORDS}")
+    print(f"文件：{path}")
     return 0 if not invalid else 1
 
 
@@ -261,19 +311,43 @@ def apply_text(text, rules_lines):
     return out
 
 
-def main():
-    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    target_path = HOTWORDS
+    as_json = False
+
+    cleaned = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--file":
+            if i + 1 >= len(args):
+                print("用法错误: --file 需要指定路径")
+                return 1
+            target_path = args[i + 1]
+            i += 2
+        elif args[i].startswith("--file="):
+            target_path = args[i].split("=", 1)[1]
+            i += 1
+        elif args[i] == "--json":
+            as_json = True
+            i += 1
+        else:
+            cleaned.append(args[i])
+            i += 1
+
+    if not cleaned or cleaned[0] in ("-h", "--help"):
         print(__doc__)
         return 0
 
-    cmd = sys.argv[1]
+    cmd = cleaned[0]
+    rest = cleaned[1:]
 
     if cmd == "path":
-        print(HOTWORDS)
+        print(target_path)
         return 0
 
     if cmd == "list":
-        lines = read_lines()
+        lines = read_lines(target_path)
         n = 0
         for l in lines:
             kind, _ = classify(normalize(l))
@@ -284,30 +358,64 @@ def main():
         return 0
 
     if cmd == "add":
-        if len(sys.argv) < 3:
+        if not rest:
             print("用法: add '规范词|别名' 或 '模式 = 替换' 或 '~正确词'")
             return 1
-        return append_rules([" ".join(sys.argv[2:])])
+        return append_rules([" ".join(rest)], target_path=target_path)
 
     if cmd == "import":
-        if len(sys.argv) < 3 or sys.argv[2] == "-":
+        if not rest or rest[0] == "-":
             data = sys.stdin.read()
         else:
-            src = sys.argv[2]
+            src = rest[0]
             if not os.path.isfile(src):
                 print(f"找不到文件: {src}")
                 return 1
-            with open(src, encoding="utf-8") as f:
+            with open(src, encoding="utf-8-sig") as f:
                 data = f.read()
-        return append_rules(data.splitlines())
+        return append_rules(data.splitlines(), target_path=target_path)
+
+    if cmd == "validate":
+        if not rest:
+            if not os.path.isfile(target_path):
+                print(f"找不到文件: {target_path}")
+                return 1
+            lines = read_lines(target_path)
+            source_label = target_path
+        elif rest[0] == "-":
+            lines = sys.stdin.read().splitlines()
+            source_label = "<stdin>"
+        else:
+            src = rest[0]
+            if not os.path.isfile(src):
+                print(f"找不到文件: {src}")
+                return 1
+            lines = read_lines(src)
+            source_label = src
+
+        report = validate_lines(lines)
+        if as_json:
+            print(json.dumps({"source": source_label, **report}, ensure_ascii=False, indent=2))
+        else:
+            c = report["counts"]
+            print(
+                f"校验完成 ({source_label}): 有效 {report['valid_total']} 条 "
+                f"(alias={c['alias']}, regex={c['regex']}, phonetic={c['phonetic']}), "
+                f"重复 {len(report['duplicates'])} 条, 错误 {len(report['errors'])} 条"
+            )
+            for dup in report["duplicates"]:
+                print(f"  = 第 {dup['line']} 行重复: {dup['rule']}")
+            for err in report["errors"]:
+                print(f"  ! 第 {err['line']} 行无效: {err['raw']!r} ({err['reason']})")
+        return 0 if report["ok"] else 1
 
     if cmd == "check":
-        if len(sys.argv) < 3:
+        if not rest:
             print("用法: check '要测试的句子'")
             return 1
-        text = " ".join(sys.argv[2:])
+        text = " ".join(rest)
         print(f"IN : {text}")
-        print(f"OUT: {apply_text(text, read_lines())}")
+        print(f"OUT: {apply_text(text, read_lines(target_path))}")
         return 0
 
     print(f"未知命令: {cmd}")

@@ -156,4 +156,26 @@ mod tests {
             "今天12月9号用 AI 把 K3Cloud 资料沉淀到知识库，共25条，电池 5000mAh。"
         );
     }
+
+    #[test]
+    fn runs_end_to_end_engineering_dictation_with_phonetic_units_and_punctuation() {
+        let inline = vec![
+            "~微控制器".to_string(),
+            "STM32|STM三二".to_string(),
+            r"(?i)(?-u:\b)websocket(?-u:\b) = WebSocket".to_string(),
+        ];
+        let extra = rules::CompiledRules::compile(["TypeScript|TS脚本", r"\[breath\] ="]);
+        let res = apply_with_rules(
+            "这块为控制器用STM三二[breath]，主频一百六十八兆赫兹，延迟二十毫秒，通过websocket连TS脚本，执行--release打包，句号",
+            true,
+            true,
+            true,
+            &inline,
+            &extra,
+        );
+        assert_eq!(
+            res,
+            "这块微控制器用 STM32，主频 168MHz，延迟 20ms，通过 WebSocket 连 TypeScript，执行 --release 打包。"
+        );
+    }
 }
