@@ -1,8 +1,10 @@
 //! Deterministic Chinese post-processing pipeline:
-//! 1. Chinese numeral ITN (`chinese_to_num`)
-//! 2. Alias & regex replacement rules (`zh_hotwords.txt` / `zh_rules.txt` / settings)
-//! 3. CJK–ASCII spacing & spelled-letter merging (`adjust_space`)
+//! 1. Engineering spoken normalization & token protection (`engineering`)
+//! 2. Chinese numeral ITN (`chinese_to_num`) + digit-gated engineering units
+//! 3. Alias & regex replacement rules (`zh_hotwords.txt` / `zh_rules.txt` / settings)
+//! 4. CJK–ASCII spacing & spelled-letter merging (`adjust_space`)
 
+pub mod engineering;
 pub mod itn;
 pub mod phonetic;
 pub mod rules;
@@ -65,7 +67,9 @@ pub fn apply(
     }
 
     let mut out = if settings.zh_itn_enabled {
-        itn::chinese_to_num(text)
+        let pre = engineering::normalize_spoken_engineering(text);
+        let itn_out = itn::chinese_to_num(&pre);
+        engineering::normalize_engineering_units(&itn_out)
     } else {
         text.to_string()
     };
@@ -92,7 +96,9 @@ pub fn apply_with_rules(
     extra_rules: &rules::CompiledRules,
 ) -> String {
     let mut out = if itn_enabled {
-        itn::chinese_to_num(text)
+        let pre = engineering::normalize_spoken_engineering(text);
+        let itn_out = itn::chinese_to_num(&pre);
+        engineering::normalize_engineering_units(&itn_out)
     } else {
         text.to_string()
     };

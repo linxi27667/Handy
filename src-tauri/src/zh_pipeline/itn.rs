@@ -102,6 +102,79 @@ const IDIOMS: &[&str] = &[
     "礼拜四",
     "礼拜五",
     "礼拜六",
+    // Radix names and seasonal/everyday idioms that must stay Chinese.
+    "二进制",
+    "八进制",
+    "十进制",
+    "十六进制",
+    "三伏天",
+    "初伏",
+    "中伏",
+    "末伏",
+    "一会儿",
+    "一方面",
+    "一下子",
+    "一块儿",
+    "一点儿",
+    "一阵子",
+    "一辈子",
+    "一整天",
+    "一刹那",
+    "一瞬间",
+    "一转眼",
+    "一不小心",
+    "一口气",
+    "一大早",
+    "一连串",
+    "一大堆",
+    "一眨眼",
+    "一举两得",
+    "一箭双雕",
+    "一石二鸟",
+    "一模一样",
+    "一如既往",
+    "一清二楚",
+    "一五一十",
+    "一知半解",
+    "一成不变",
+    "一马当先",
+    "一帆风顺",
+    "一针见血",
+    "一丝不苟",
+    "一尘不染",
+    "千篇一律",
+    "千方百计",
+    "万无一失",
+    "十全十美",
+    "百发百中",
+    "四面八方",
+    "五花八门",
+    "六神无主",
+    "七嘴八舌",
+    "八面玲珑",
+    "九牛一毛",
+    "二话不说",
+    "三番五次",
+    "三言两语",
+    "四平八稳",
+    "五颜六色",
+    "千辛万苦",
+    "成千上万",
+    "独一无二",
+    "数一数二",
+    "说一不二",
+    "接二连三",
+    "举一反三",
+    "一分为二",
+    "一干二净",
+    "一穷二白",
+    "一差二错",
+    "一朝一夕",
+    "一来二去",
+    "三长两短",
+    "两全其美",
+    "两败俱伤",
+    "半斤八两",
 ];
 
 // Ordered longest-first so "千米每小时" matches before "千米" and "千".
@@ -261,6 +334,19 @@ fn idiom_ranges(text: &str) -> Vec<(usize, usize)> {
         while let Some(rel) = text[search_from..].find(idiom) {
             let start = search_from + rel;
             let end = start + idiom.len();
+            // "一点" is a colloquial adverb ("好一点", "一点儿"), EXCEPT when
+            // immediately followed by a Chinese decimal digit ("一点八伏",
+            // "一点六毫米", "一点二五"). The idiom "一点一滴" is guarded by its
+            // own full-length entry in IDIOMS.
+            if idiom == "一点"
+                && text[end..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| is_serial_digit(c))
+            {
+                search_from = end;
+                continue;
+            }
             ranges.push((start, end));
             search_from = end;
         }
@@ -806,6 +892,19 @@ pub fn chinese_to_num(input: &str) -> String {
             pos = with_unit_end;
             continue;
         }
+        // Single-character "一" / "两" immediately followed by an explicit
+        // engineering unit ("一微法", "一伏", "两毫米", "两安培") normalizes
+        // to Arabic digits while leaving everyday quantifiers ("一个人",
+        // "两个问题", "一会儿") untouched.
+        let core = &input[pos..span_end];
+        if matches!(core, "一" | "两")
+            && crate::zh_pipeline::engineering::starts_with_engineering_unit(&input[span_end..])
+                .is_some()
+        {
+            out.push(if core == "一" { '1' } else { '2' });
+            pos = span_end;
+            continue;
+        }
         if let Some(replaced) = convert_candidate(cand_with_unit) {
             out.push_str(&replaced);
             pos = with_unit_end;
@@ -856,7 +955,7 @@ fn scan_candidate_end(input: &str, start: usize) -> usize {
         if is_cn_digit_or_mult(c) || matches!(c, '点' | '比' | '几') {
             if c == '千'
                 && idx > start
-                && (input[idx..].starts_with("千克") || input[idx..].starts_with("千米"))
+                && crate::zh_pipeline::engineering::starts_with_kilo_unit(&input[idx..])
             {
                 break;
             }
@@ -1036,5 +1135,26 @@ mod tests {
             chinese_to_num("今天十二月九号，共花了两千五百块，占百分之三十。"),
             "今天12月9号，共花了2500块，占30%。"
         );
+    }
+
+    #[test]
+    fn preserves_kilo_unit_prefixes_and_one_point_decimals() {
+        assert_eq!(chinese_to_num("四点七千欧"), "4.7千欧");
+        assert_eq!(chinese_to_num("十千欧"), "10千欧");
+        assert_eq!(chinese_to_num("一百千赫兹"), "100千赫兹");
+        assert_eq!(chinese_to_num("三十二点七六八千赫兹"), "32.768千赫兹");
+        assert_eq!(chinese_to_num("一点八伏"), "1.8伏");
+        assert_eq!(chinese_to_num("一点六毫米"), "1.6毫米");
+        assert_eq!(chinese_to_num("一点二五"), "1.25");
+        assert_eq!(chinese_to_num("一微法"), "1微法");
+        assert_eq!(chinese_to_num("两毫米"), "2毫米");
+        // Colloquial "一点" and radix/everyday idioms remain untouched.
+        assert_eq!(chinese_to_num("快一点儿"), "快一点儿");
+        assert_eq!(chinese_to_num("一点一滴"), "一点一滴");
+        assert_eq!(chinese_to_num("一会儿再说"), "一会儿再说");
+        assert_eq!(chinese_to_num("一个人调试"), "一个人调试");
+        assert_eq!(chinese_to_num("三心二意"), "三心二意");
+        assert_eq!(chinese_to_num("三伏天"), "三伏天");
+        assert_eq!(chinese_to_num("十六进制"), "十六进制");
     }
 }

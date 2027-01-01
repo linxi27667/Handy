@@ -5,10 +5,14 @@ use regex::Regex;
 
 static ASCII_RUN_PATTERN: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
-        r"(?i)[ ]*(?:(?:--|\.|@)[a-z][a-z0-9 \t'.,!+#/_:@%&?\-]*[a-z0-9+#%]|(?:--|\.|@)[a-z]|[a-z0-9+#][a-z0-9 \t'.,!+#/_:@%&?\-]*[a-z0-9+#%]|[a-z0-9])[ ]*",
+        r"(?i)[ ]*(?:(?:--|\.|@)[a-z][a-z0-9 \t'.,!+#/_:@%&?\-ΩΩµμ℃°]*[a-z0-9+#%ΩΩµμ℃°]|(?:--|\.|@)[a-z]|(?:\+|-|±)\d[a-z0-9 \t'.,!+#/_:@%&?\-ΩΩµμ℃°]*[a-z0-9+#%ΩΩµμ℃°]|(?:\+|-|±)\d|[a-z0-9+#][a-z0-9 \t'.,!+#/_:@%&?\-ΩΩµμ℃°]*[a-z0-9+#%ΩΩµμ℃°]|[a-z0-9])[ ]*",
     )
     .unwrap()
 });
+
+fn is_unit_symbol(c: char) -> bool {
+    matches!(c, 'Ω' | 'Ω' | 'µ' | 'μ' | '℃')
+}
 
 fn is_han(c: char) -> bool {
     matches!(
@@ -46,6 +50,9 @@ pub fn adjust_space(text: &str) -> String {
         let merged = if parts.len() > 1
             && parts
                 .iter()
+                .any(|p| p.chars().any(|c| c.is_ascii_alphabetic()))
+            && parts
+                .iter()
                 .all(|p| p.chars().count() == 1 || p.chars().all(|c| c.is_ascii_digit()))
         {
             parts.concat()
@@ -53,7 +60,9 @@ pub fn adjust_space(text: &str) -> String {
             trimmed.to_string()
         };
 
-        let has_alpha = merged.chars().any(|c| c.is_ascii_alphabetic());
+        let has_alpha = merged
+            .chars()
+            .any(|c| c.is_ascii_alphabetic() || is_unit_symbol(c));
         let left_is_han = text[..m.start()].chars().next_back().is_some_and(is_han);
         let right_is_han = text[m.end()..].chars().next().is_some_and(is_han);
 
@@ -162,5 +171,35 @@ mod tests {
             adjust_space("Wait. Next sentence stays intact."),
             "Wait. Next sentence stays intact."
         );
+    }
+
+    #[test]
+    fn preserves_engineering_tokens_unicode_units_and_signed_values() {
+        assert_eq!(
+            adjust_space("电阻4.7kΩ和50Ω阻抗匹配"),
+            "电阻 4.7kΩ 和 50Ω 阻抗匹配"
+        );
+        assert_eq!(
+            adjust_space("电容100nF和10μF贴0402封装"),
+            "电容 100nF 和 10μF 贴0402封装"
+        );
+        assert_eq!(
+            adjust_space("温度-40℃到+85℃，精度±1%以内"),
+            "温度 -40℃ 到 +85℃，精度±1%以内"
+        );
+        assert_eq!(
+            adjust_space("烧录STM32F407ZET6和ESP32-P4的v4.0.0到0x1F00地址"),
+            "烧录 STM32F407ZET6 和 ESP32-P4 的 v4.0.0 到 0x1F00 地址"
+        );
+        assert_eq!(
+            adjust_space("支持SPI1/I2C1/RS-485/CAN-FD与PA9和GPIO_12引脚"),
+            "支持 SPI1/I2C1/RS-485/CAN-FD 与 PA9 和 GPIO_12 引脚"
+        );
+        assert_eq!(
+            adjust_space("配置 P A 9 和 G P I O 12 与 S P I 1"),
+            "配置 PA9 和 GPIO12 与 SPI1"
+        );
+        // Consecutive pure numbers must never be glued together.
+        assert_eq!(adjust_space("编号11 12测试"), "编号11 12测试");
     }
 }
